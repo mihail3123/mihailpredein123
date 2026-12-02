@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Змейка</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: 'Segoe UI', Arial, sans-serif; color: #eaf6ff; overflow: hidden;
+    touch-action: none;
+  }
+  h1 { font-size: clamp(22px, 4vw, 34px); letter-spacing: 6px; margin-bottom: 8px;
+       text-shadow: 0 0 18px rgba(120,255,180,.55); }
+  #hud { display: flex; gap: 26px; font-size: 17px; margin-bottom: 10px; }
+  #hud span b { color: #7dffb0; }
+  #wrap { position: relative; }
+  canvas {
+    background: #101b22; border-radius: 14px;
+    box-shadow: 0 0 0 4px rgba(255,255,255,.06), 0 18px 45px rgba(0,0,0,.55);
+    display: block; max-width: 94vw; max-height: 62vh;
+  }
+  #overlay {
+    position: absolute; inset: 0; border-radius: 14px;
+    background: rgba(8,16,22,.82); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; text-align: center;
+    backdrop-filter: blur(3px);
+  }
+  #overlay.hidden { display: none; }
+  #overlay .title { font-size: clamp(20px, 4vw, 30px); color: #7dffb0; letter-spacing: 3px; }
+  #overlay .sub { font-size: 15px; opacity: .85; line-height: 1.5; }
+  button {
+    font: inherit; padding: 10px 30px; border: none; border-radius: 30px; cursor: pointer;
+    background: linear-gradient(135deg, #34d97b, #2bb3a3); color: #08251a; font-weight: 700;
+    font-size: 16px; letter-spacing: 1px; box-shadow: 0 6px 18px rgba(52,217,123,.35);
+    transition: transform .12s;
+  }
+  button:hover { transform: scale(1.06); }
+  #hint { margin-top: 12px; font-size: 13px; opacity: .65; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>ЗМЕЙКА</h1>
+  <div id="hud">
+    <span>Счёт: <b id="score">0</b></span>
+    <span>Рекорд: <b id="best">0</b></span>
+  </div>
+  <div id="wrap">
+    <canvas id="game" width="480" height="480"></canvas>
+    <div id="overlay">
+      <div class="title" id="ovTitle">Игра «Змейка»</div>
+      <div class="sub" id="ovSub">Стрелки или WASD — движение<br>Свайп на телефоне<br>Пробел — пауза</div>
+      <button id="btn">Играть</button>
+    </div>
+  </div>
+  <div id="hint">Собирай яблоки 🍏 и не врезайся в стены и хвост</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const ovTitle = document.getElementById('ovTitle');
+const ovSub = document.getElementById('ovSub');
+const btn = document.getElementById('btn');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+
+const COLS = 20, ROWS = 20;
+let cell = canvas.width / COLS;
+
+let snake, dir, nextDir, food, score, best, speed, tickId, state; // state: 'menu'|'play'|'pause'|'over'
+best = +(localStorage.getItem('snakeBest') || 0);
+bestEl.textContent = best;
+
+function reset() {
+  snake = [{x: 9, y: 10}, {x: 8, y: 10}, {x: 7, y: 10}];
+  dir = {x: 1, y: 0};
+  nextDir = dir;
+  score = 0; speed = 140;
+  scoreEl.textContent = score;
+  placeFood();
+}
+
+function placeFood() {
+  do {
+    food = {x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS)};
+  } while (snake.some(s => s.x === food.x && s.y === food.y));
+}
+
+function draw() {
+  // фон в шахматку
+  for (let y = 0; y < ROWS; y++)
+    for (let x = 0; x < COLS; x++) {
+      ctx.fillStyle = (x + y) % 2 ? '#12222c' : '#152834';
+      ctx.fillRect(x * cell, y * cell, cell, cell);
+    }
+  // еда
+  ctx.fillStyle = '#ff5f5f';
+  ctx.shadowColor = '#ff5f5f'; ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(food.x * cell + cell/2, food.y * cell + cell/2, cell * .34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  // змейка
+  snake.forEach((s, i) => {
+    const t = 1 - i / (snake.length + 4);
+    ctx.fillStyle = i === 0 ? '#8dffbe' : `rgba(80,220,150,${0.45 + t * 0.55})`;
+    const pad = cell * .08;
+    ctx.beginPath();
+    ctx.roundRect(s.x * cell + pad, s.y * cell + pad, cell - pad*2, cell - pad*2, cell*.28);
+    ctx.fill();
+  });
+}
+
+function step() {
+  dir = nextDir;
+  const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+
+  // столкновения: стены и тело
+  if (head.x < 0 || head.y < 0 || head.x >= COLS || head.y >= ROWS ||
+      snake.some(s => s.x === head.x && s.y === head.y)) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift(head);
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    scoreEl.textContent = score;
+    speed = Math.max(65, speed - 3); // ускорение
+    placeFood();
+    schedule();
+  } else {
+    snake.pop();
+  }
+  draw();
+}
+
+function schedule() {
+  clearInterval(tickId);
+  tickId = setInterval(step, speed);
+}
+
+function gameOver() {
+  clearInterval(tickId);
+  state = 'over';
+  if (score > best) { best = score; localStorage.setItem('snakeBest', best); bestEl.textContent = best; }
+  ovTitle.textContent = 'Игра окончена!';
+  ovSub.innerHTML = `Ваш счёт: <b style="color:#7dffb0">${score}</b><br>Рекорд: ${best}`;
+  btn.textContent = 'Ещё раз';
+  overlay.classList.remove('hidden');
+}
+
+function start() {
+  reset();
+  overlay.classList.add('hidden');
+  state = 'play';
+  schedule();
+  draw();
+}
+
+function pauseToggle() {
+  if (state === 'play') {
+    state = 'pause';
+    clearInterval(tickId);
+    ovTitle.textContent = 'Пауза';
+    ovSub.textContent = 'Нажмите пробел или кнопку, чтобы продолжить';
+    btn.textContent = 'Продолжить';
+    overlay.classList.remove('hidden');
+  } else if (state === 'pause') {
+    state = 'play';
+    overlay.classList.add('hidden');
+    schedule();
+  }
+}
+
+function turn(x, y) {
+  // нельзя разворачиваться в себя
+  if (state === 'play' && (x !== -dir.x || y !== -dir.y)) nextDir = {x, y};
+}
+
+btn.addEventListener('click', () => {
+  if (state === 'pause') pauseToggle(); else start();
+});
+
+document.addEventListener('keydown', e => {
+  const k = e.key;
+  if (k === ' ' ) { e.preventDefault(); pauseToggle(); return; }
+  if (state === 'menu' || state === 'over') { if (k === 'Enter') start(); return; }
+  if ((k === 'ArrowUp'    || k === 'w' || k === 'W' || k === 'ц' || k === 'Ц')) turn(0, -1);
+  if ((k === 'ArrowDown'  || k === 's' || k === 'S' || k === 'ы' || k === 'Ы')) turn(0,  1);
+  if ((k === 'ArrowLeft'  || k === 'a' || k === 'A' || k === 'ф' || k === 'Ф')) turn(-1, 0);
+  if ((k === 'ArrowRight' || k === 'd' || k === 'D' || k === 'в' || k === 'В')) turn(1,  0);
+});
+
+// свайпы для мобильных
+let tx = 0, ty = 0;
+canvas.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, {passive: true});
+canvas.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx;
+  const dy = e.changedTouches[0].clientY - ty;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+  if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0);
+  else turn(0, Math.sign(dy));
+}, {passive: true});
+
+// масштабирование канваса под экран
+function fit() {
+  const maxW = Math.min(innerWidth * 0.94, 520);
+  const maxH = innerHeight * 0.62;
+  const size = Math.floor(Math.min(maxW, maxH) / COLS) * COLS;
+  canvas.style.width = size + 'px';
+  canvas.style.height = size + 'px';
+}
+addEventListener('resize', fit);
+fit();
+
+// стартовый экран
+state = 'menu';
+reset();
+draw();
+overlay.classList.remove('hidden');
+</script>
+</body>
+</html>
